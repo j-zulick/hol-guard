@@ -1,0 +1,67 @@
+name: PageVet gate 12 reproduction
+on:
+  push:
+    branches: [ci-check/pagevet-gate12]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  UV_HTTP_TIMEOUT: "300"
+jobs:
+  gate:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: with PageVet (exact tested merge)
+            ref: d3707e55dfe996d2cb71045acabeb3f7c85cd396
+          - label: without PageVet (same main)
+            ref: 611a623aa86c2ab332ea849c6bcfd8a940b2ebc2
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: hashgraph-online/hol-guard
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/ci-job-native-command-build
+      - uses: ./.github/actions/setup-ci-python
+        with:
+          python-version: "3.12.14"
+          cache-dependency-glob: uv.lock
+      - name: Prepare projections
+        env:
+          HOL_GUARD_NATIVE: force
+          HOL_GUARD_NATIVE_BINARY: ${{ github.workspace }}/rust/target/release/hol-guard-runtime
+        run: |
+          uv run --no-sync python scripts/prepare_extension_directory.py --compiler rust/target/release/guard-command-source --write-and-check
+          python3 scripts/ci/projection_receipt.py --compiler rust/target/release/guard-command-source
+          echo "HOL_GUARD_NATIVE_SOURCE_COMPILER=$GITHUB_WORKSPACE/rust/target/release/guard-command-source" >> "$GITHUB_ENV"
+          echo "HOL_GUARD_NATIVE_BINARY=$GITHUB_WORKSPACE/rust/target/release/hol-guard-runtime" >> "$GITHUB_ENV"
+          echo "HOL_GUARD_NATIVE_REGRESSION=1" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-bubblewrap
+      - uses: ./.github/actions/setup-ripgrep
+      - name: Plan shard 12 of 48
+        run: |
+          set -o pipefail
+          uv run --no-sync pytest --collect-only -q tests/test_guard_benign_false_positive_gate.py tests/test_guard_benign_gate_entry_on.py tests/test_guard_gauntlet_replay_gate.py tests/test_guard_cli_hook_rpc_budget.py tests/test_guard_command_corpus_benign_allow.py > gate-collect.log || { tail -50 gate-collect.log; exit 1; }
+          grep '::' gate-collect.log > gate-nodes.txt
+          sort gate-nodes.txt | awk '(NR - 1) % 48 == 12' > gate-shard.txt
+          echo "shard 12 runs $(wc -l < gate-shard.txt) of $(wc -l < gate-nodes.txt)"
+          echo "pagevet cases: $(grep -ci pagevet gate-nodes.txt || true)"
+          sha256sum gate-shard.txt
+          python3 - <<'PY'
+          import hashlib
+          want = dict(item.split(":") for item in "0405df7f291848e8d6578468e6742453089b6c2a780ddc38470d3d04dbef253b:setup 070424e17d1cf8fd26fd488fade25fc8f20e9a5b080327f780a06638cbde96a2:setup 10a469fe158053c62fa54f0fd5a57a3a64d19a445bf00037f4b56920797f7f2b:call 15a9f30d96a8db00c03348704b5ae4502862e8db4a1855f63bee3dd5f756623a:setup 16d6c746b0ae6cf9e2d4339462deb8da78b2f19de7940d1fe6f8c8d15e170d8e:setup 172b1cef4f879ea0b2b4e242cf01d083c74f632422a2655f256608c67acd0fb0:setup 220e79d2904efe0b41145db071fe6bca452ee4254dd0007ff4255ee168524724:setup 229b422096723f8f91e46f643fbd5db6760a13f7332619bb6fdbb071726cc478:setup 3bf5887061e583468ce71273db43e5df3e4e7b7d43d1e8b7595f7ea97c9e3585:setup 4d0c8dc34187aa0bfb642891d5ab8aabe0b7cf60b02155bd5d8e3310378c5d75:setup 55dd4f0d2288369bf679f358b5717036e804b352ed4af6f2231a6a4c4f79d721:setup 58d750cf3ed7c81e46640d0eb26371f8baa068c13e949cfe57fa505e0ed79dae:setup 6075730da90742eb9558590a7b8126da11b6cb0f9468a4aec6245135d9addb58:setup 68734e9a82df7344acdf8e7fcb1b30d141e87b77c99fd9178f704044970c74df:call 6f431603ae19804b2e43449d3b683d178b80dd66cb8e1c71316177b8965a8f88:call 7bbae0593f161cd8eb7a93d2c1958cdbc02c96eb166dce17db0ef58275394c4f:setup 8840346a00d96be599398e9a47b1dbb997390184be8cceb0ddb8880ba2f6ad16:setup 9960192f287376f047fed914d5a11ed622ceb58d35ea986c95943e621f365159:setup a813c7a33d022dd86034cb714b81ab58f0e073a16207c42be435aa89d72e5271:call adcbe636e892422198327ea2b0b0319a147c2214131d8deca405b9efe261bc96:setup b3a91c1bc686dba4c7881001544c2a003b011441afb0491bdb23211058c05f35:setup b6fb97ed9faf69a635fcc6b89f254b0c246f6a121de61843f21e2de3c736b7b8:setup bdef72215c7c1007f15f7ba6bc73844f107ba64cd975fab85111dc64e508c637:call c018165b4327cdb0d5f681e5e93e880cb62ed5736ce1b2207f23b6479d4a9317:call c75c2152dbecfa09bd33efab77ef538e44f75aeb262dd14b49a608f90aa011e1:setup c7e56155e64541a43da83a8d78e53612b7bd4331d8f36bf0dd903d27740aec07:setup ce2b9df9a01f8051892dafb65885ad6e47ddb1a7b29a9e3f041bebd743d17a34:setup d5099197a876567dc40a6b9ed8b7d7de54a561ac004fb64d7e504e0c5988f6ae:setup d5d859d5426e31797ba7d1610d9726bccbbd261d7389b639973df0e7b7f6e066:setup d8bb8028c4107a4e4d3aaf69f566d2916cd77516dfa52846a9162d027c59bf27:setup e0983ba83bcf9a78a91afe05648342d883a7c572f3adde2854286c5542fafd32:setup e53771985869fd61eb7b7c9615601bb10a86f43142e4279c548d03c6a04583ac:setup".split())
+          for line in open("gate-shard.txt", encoding="utf-8"):
+              node = line.rstrip("\n")
+              digest = hashlib.sha256(node.encode("utf-8", "surrogatepass")).hexdigest()
+              if digest in want:
+                  print("UPSTREAM-FAILED", want.pop(digest), node)
+          print("unmatched", len(want))
+          PY
+      - name: Run shard 12
+        run: uv run --no-sync python scripts/ci/run_projection_shard.py gate-shard.txt -- -q --tb=short -n 4 --dist load --max-worker-restart 0 -p tests.native_gate_failure_reporter "@gate-shard.txt"
